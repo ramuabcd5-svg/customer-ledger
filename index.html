@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Customer Ledger</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 14px; }
+    .wrap { max-width: 560px; margin: 0 auto; }
+    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    h2 { margin: 0; font-size: 20px; }
+    .cfg-btn { background: #334155; color: #e2e8f0; border: none; padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tab { flex: 1; padding: 12px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: #cbd5e1; font-size: 15px; font-weight: 600; cursor: pointer; }
+    .tab.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .bar { display: flex; gap: 8px; margin-bottom: 12px; }
+    input { flex: 1; padding: 12px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 16px; width: 100%; }
+    button { padding: 11px 14px; border-radius: 10px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
+    .btn-send { background: #22c55e; color: #052e16; }
+    .btn-mic { background: #3b82f6; color: #fff; }
+    .btn-edit { background: #f59e0b; color: #1c1917; padding: 7px 12px; font-size: 14px; }
+    .btn-del { background: #ef4444; color: #fff; padding: 7px 12px; font-size: 14px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px; margin-bottom: 10px; }
+    .row { margin: 4px 0; font-size: 16px; }
+    .lbl { color: #94a3b8; font-weight: 600; }
+    .msg { padding: 12px; background: #1e293b; border-left: 4px solid #3b82f6; border-radius: 8px; margin-bottom: 10px; font-size: 15px; }
+    .actions { display: flex; gap: 8px; margin-top: 10px; }
+    .form-grid { display: grid; gap: 8px; background: #1e293b; padding: 14px; border-radius: 12px; border: 1px solid #334155; margin-bottom: 14px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h2>Customer Ledger</h2>
+    <button class="cfg-btn" onclick="resetConfig()">Settings</button>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" id="tabChat" onclick="switchTab('chat')">Chatbot & Voice</button>
+    <button class="tab" id="tabList" onclick="switchTab('list')">Master List</button>
+  </div>
+
+  <div id="viewChat">
+    <div class="bar">
+      <input id="q" placeholder="Say or type: Suresh / Add Suresh book 4 page 10 balance 500" />
+      <button class="btn-mic" id="mic" title="Speak">🎤</button>
+      <button class="btn-send" id="go">Go</button>
+    </div>
+    <div id="chatOut">
+      <div class="msg">Ask any name like <b>Suresh</b>, or say <b>Add Suresh book 12 page 4 phone 9876543210 balance 500</b>.</div>
+    </div>
+  </div>
+
+  <div id="viewList" class="hidden">
+    <div class="bar">
+      <input id="filterInput" placeholder="Search master list by name, book, or phone..." oninput="renderMasterList()" />
+      <button class="btn-send" onclick="openForm()">+ Add</button>
+    </div>
+
+    <div id="editForm" class="form-grid hidden">
+      <strong id="formTitle">Add Customer</strong>
+      <input type="hidden" id="fRow" />
+      <input id="fName" placeholder="Customer Name *" />
+      <input id="fBook" placeholder="Book Number" />
+      <input id="fPage" placeholder="Page Number" />
+      <input id="fPhone" placeholder="Phone Number" />
+      <input id="fBalance" placeholder="Balance Amount" />
+      <div class="actions">
+        <button class="btn-send" onclick="saveManual()">Save</button>
+        <button class="cfg-btn" onclick="closeForm()">Cancel</button>
+      </div>
+    </div>
+
+    <div id="listOut"></div>
+  </div>
+</div>
+
+<script>
+  const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbzzRCBGBdtNpW2t279vmmCME8uI5AIQZ7TbxBNfQs0MrK4ZbDIrwDndj185oRGWRTinMw/exec";
+  let API_URL = localStorage.getItem("ledger_url") || DEFAULT_URL;
+  let API_PIN = localStorage.getItem("ledger_pin") || "";
+  let allRows = [];
+
+  function ensureConfig() {
+    if (!API_URL) {
+      API_URL = (prompt("Paste your Google Apps Script /exec URL:", DEFAULT_URL) || "").trim();
+      if (API_URL) localStorage.setItem("ledger_url", API_URL);
+    }
+    if (!API_PIN) {
+      API_PIN = (prompt("Enter your Secret PIN:") || "").trim();
+      if (API_PIN) localStorage.setItem("ledger_pin", API_PIN);
+    }
+  }
+
+  function resetConfig() {
+    localStorage.removeItem("ledger_url");
+    localStorage.removeItem("ledger_pin");
+    API_URL = "";
+    API_PIN = "";
+    ensureConfig();
+    loadAll();
+  }
+
+  function switchTab(tab) {
+    document.getElementById("tabChat").classList.toggle("active", tab === "chat");
+    document.getElementById("tabList").classList.toggle("active", tab === "list");
+    document.getElementById("viewChat").classList.toggle("hidden", tab !== "chat");
+    document.getElementById("viewList").classList.toggle("hidden", tab !== "list");
+    if (tab === "list") loadAll();
+  }
+
+  function cardHTML(r, withControls = false) {
+    const fields = [
+      ["Name", r.name],
+      ["Book Number", r.book],
+      ["Page Number", r.page],
+      ["Phone Number", r.phone],
+      ["Balance Amount", r.balance]
+    ].filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "" && String(v).trim() !== "-" && String(v).toLowerCase() !== "null");
+
+    const rowsHtml = fields.map(([k, v]) => `<div class="row"><span class="lbl">${k}:</span> ${v}</div>`).join("");
+    const btns = withControls
+      ? `<div class="actions">
+           <button class="btn-edit" onclick='editRow(${JSON.stringify(r)})'>Edit</button>
+           <button class="btn-del" onclick='deleteRow(${r.row}, ${JSON.stringify(r.name)})'>Delete</button>
+         </div>`
+      : "";
+    return `<div class="card">${rowsHtml}${btns}</div>`;
+  }
+
+  async function callApi(paramsObj) {
+    ensureConfig();
+    const params = new URLSearchParams({ pin: API_PIN, ...paramsObj });
+    const res = await fetch(`${API_URL}?${params.toString()}`);
+    return await res.json();
+  }
+
+  async function loadAll() {
+    const listOut = document.getElementById("listOut");
+    listOut.innerHTML = `<div class="msg">Loading master list...</div>`;
+    const data = await callApi({ action: "list" });
+    if (!data.ok) {
+      listOut.innerHTML = `<div class="msg">${data.error || "Error loading list"}</div>`;
+      return;
+    }
+    allRows = data.rows || [];
+    renderMasterList();
+  }
+
+  function renderMasterList() {
+    const q = (document.getElementById("filterInput").value || "").trim().toLowerCase();
+    const filtered = q
+      ? allRows.filter(r => r.name.toLowerCase().includes(q) || r.book.toLowerCase().includes(q) || r.phone.includes(q))
+      : allRows;
+    const listOut = document.getElementById("listOut");
+    listOut.innerHTML = filtered.length
+      ? filtered.map(r => cardHTML(r, true)).join("")
+      : `<div class="msg">No customers found in master list.</div>`;
+  }
+
+  function openForm(r = null) {
+    document.getElementById("editForm").classList.remove("hidden");
+    document.getElementById("formTitle").innerText = r ? "Edit Customer" : "Add New Customer";
+    document.getElementById("fRow").value = r ? r.row : "";
+    document.getElementById("fName").value = r ? r.name : "";
+    document.getElementById("fBook").value = r ? r.book : "";
+    document.getElementById("fPage").value = r ? r.page : "";
+    document.getElementById("fPhone").value = r ? r.phone : "";
+    document.getElementById("fBalance").value = r ? r.balance : "";
+  }
+
+  function closeForm() {
+    document.getElementById("editForm").classList.add("hidden");
+  }
+
+  function editRow(r) {
+    openForm(r);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function saveManual() {
+    const name = document.getElementById("fName").value.trim();
+    if (!name) return alert("Customer Name is required.");
+    const payload = {
+      action: "save",
+      row: document.getElementById("fRow").value,
+      name,
+      book: document.getElementById("fBook").value.trim(),
+      page: document.getElementById("fPage").value.trim(),
+      phone: document.getElementById("fPhone").value.trim(),
+      balance: document.getElementById("fBalance").value.trim()
+    };
+    closeForm();
+    const data = await callApi(payload);
+    if (!data.ok) return alert(data.error || "Save failed");
+    await loadAll();
+  }
+
+  async function
